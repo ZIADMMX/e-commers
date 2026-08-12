@@ -1,0 +1,417 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+enum MemberStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  FROZEN
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  CASHIER
+  TRAINER
+}
+
+enum TransactionType {
+  TOPUP
+  PURCHASE
+  SUBSCRIPTION_PAYMENT
+  REFUND
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  WALLET
+}
+
+enum BookingStatus {
+  CONFIRMED
+  CANCELLED
+  ATTENDED
+}
+
+enum PaymentCategory {
+  SUBSCRIPTION
+  POS_SALE
+  WALLET_TOPUP
+  REFUND
+  OTHER
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  phone        String?
+  role         Role     @default(CASHIER)
+  isActive           Boolean  @default(true)
+  isTwoFactorEnabled Boolean  @default(false)
+  twoFactorSecret    String?
+  createdAt          DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sales                Sale[]
+  classes              GymClass[]
+  createdSubscriptions MemberSubscription[]
+  payments             Payment[]
+  auditLogs            AuditLog[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model Member {
+  id          String       @id @default(uuid())
+  name        String
+  phone       String?      @unique
+  email       String?      @unique
+  gender      Gender?
+  dateOfBirth DateTime?
+  status      MemberStatus @default(ACTIVE)
+  qrCode      String?      @unique
+  qrSecret    String?      @unique
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  subscriptions MemberSubscription[]
+  attendances   Attendance[]
+  wallet        Wallet?
+  sales         Sale[]
+  bookings      ClassBooking[]
+  payments      Payment[]
+
+  @@index([phone])
+  @@index([status])
+  @@index([qrCode])
+  @@index([qrSecret])
+}
+
+model Wallet {
+  id        String   @id @default(uuid())
+  memberId  String   @unique
+  balance   Decimal  @default(0.00) @db.Decimal(10, 2)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  member       Member              @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+}
+
+model WalletTransaction {
+  id          String          @id @default(uuid())
+  walletId    String
+  amount      Decimal         @db.Decimal(10, 2)
+  type        TransactionType
+  referenceId String? // ID of Sale or MemberSubscription
+  description String?
+  createdAt   DateTime        @default(now())
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId])
+  @@index([type])
+  @@index([referenceId])
+}
+
+model Subscription {
+  id           String   @id @default(uuid())
+  name         String // اسم الاشتراك (مثال: شهري، سنوي)
+  durationDays Int // مدة الاشتراك بالأيام (مثال: 30)
+  price        Decimal  @db.Decimal(10, 2)
+  description  String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberSubscriptions MemberSubscription[]
+}
+
+model MemberSubscription {
+  id              String             @id @default(uuid())
+  memberId        String
+  subscriptionId  String
+  createdByUserId String?
+  startDate       DateTime           @default(now())
+  endDate         DateTime
+  status          SubscriptionStatus @default(ACTIVE)
+  paidAmount      Decimal            @db.Decimal(10, 2)
+  notes           String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  member        Member               @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  subscription  Subscription         @relation(fields: [subscriptionId], references: [id])
+  createdByUser User?                @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  freezes       SubscriptionFreeze[]
+
+  @@index([memberId])
+  @@index([subscriptionId])
+  @@index([status])
+  @@index([endDate])
+  @@index([createdByUserId])
+}
+
+model Attendance {
+  id        String    @id @default(uuid())
+  memberId  String
+  checkIn   DateTime  @default(now())
+  checkOut  DateTime?
+  notes     String?
+  createdAt DateTime  @default(now())
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId])
+  @@index([checkIn])
+}
+
+model Category {
+  id        String    @id @default(uuid())
+  name      String // اسم القسم (مثال: مكملات غذائية، مشروبات، سناكس)
+  products  Product[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+model Product {
+  id          String   @id @default(uuid())
+  categoryId  String
+  name        String
+  price       Decimal  @db.Decimal(10, 2)
+  stock       Int      @default(0)
+  barcode     String?  @unique
+  isAvailable Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  category  Category   @relation(fields: [categoryId], references: [id])
+  saleItems SaleItem[]
+
+  @@index([categoryId])
+  @@index([barcode])
+}
+
+model Sale {
+  id            String        @id @default(uuid())
+  memberId      String?
+  staffId       String?
+  totalAmount   Decimal       @db.Decimal(10, 2)
+  paymentMethod PaymentMethod @default(CASH)
+  createdAt     DateTime      @default(now())
+
+  member Member?    @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  staff  User?      @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  items  SaleItem[]
+
+  @@index([memberId])
+  @@index([staffId])
+  @@index([createdAt])
+}
+
+model SaleItem {
+  id        String  @id @default(uuid())
+  saleId    String
+  productId String
+  quantity  Int
+  unitPrice Decimal @db.Decimal(10, 2)
+  subtotal  Decimal @db.Decimal(10, 2)
+
+  sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([saleId])
+  @@index([productId])
+}
+
+model GymClass {
+  id        String   @id @default(uuid())
+  title     String
+  trainerId String?
+  capacity  Int      @default(20)
+  startTime DateTime
+  endTime   DateTime
+  location  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  trainer  User?          @relation(fields: [trainerId], references: [id], onDelete: SetNull)
+  bookings ClassBooking[]
+
+  @@index([trainerId])
+  @@index([startTime])
+}
+
+model ClassBooking {
+  id        String        @id @default(uuid())
+  classId   String
+  memberId  String
+  status    BookingStatus @default(CONFIRMED)
+  createdAt DateTime      @default(now())
+
+  class  GymClass @relation(fields: [classId], references: [id], onDelete: Cascade)
+  member Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([classId])
+  @@index([memberId])
+  @@index([status])
+}
+
+model Payment {
+  id          String          @id @default(uuid())
+  amount      Decimal         @db.Decimal(10, 2)
+  method      PaymentMethod   @default(CASH)
+  category    PaymentCategory
+  memberId    String?
+  staffId     String?
+  referenceId String? // ID of MemberSubscription, Sale, or WalletTransaction
+  notes       String?
+  createdAt   DateTime        @default(now())
+
+  member Member? @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  staff  User?   @relation(fields: [staffId], references: [id], onDelete: SetNull)
+
+  @@index([category])
+  @@index([method])
+  @@index([createdAt])
+  @@index([staffId])
+  @@index([memberId])
+  @@index([referenceId])
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+}
+
+enum FreezeStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+model SubscriptionFreeze {
+  id                   String       @id @default(uuid())
+  memberSubscriptionId String
+  startDate            DateTime     @default(now())
+  endDate              DateTime
+  daysCount            Int
+  reason               String?
+  status               FreezeStatus @default(ACTIVE)
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  memberSubscription MemberSubscription @relation(fields: [memberSubscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([memberSubscriptionId])
+  @@index([status])
+}
+
+model Coupon {
+  id             String       @id @default(uuid())
+  code           String       @unique
+  discountType   DiscountType @default(PERCENTAGE)
+  discountValue  Decimal      @db.Decimal(10, 2)
+  maxUses        Int          @default(100)
+  usedCount      Int          @default(0)
+  minOrderAmount Decimal?     @db.Decimal(10, 2)
+  expiresAt      DateTime?
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([code])
+  @@index([isActive])
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  REFUND
+  PRICE_CHANGE
+}
+
+model AuditLog {
+  id        String      @id @default(uuid())
+  userId    String?
+  userName  String?
+  userRole  String?
+  action    AuditAction
+  entity    String // e.g. Member, Product, Subscription, Sale
+  entityId  String?
+  details   String? // Summary of changes or action description
+  ipAddress String?
+  createdAt DateTime    @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([entity])
+  @@index([createdAt])
+}
+
+model Branch {
+  id        String   @id @default(uuid())
+  name      String
+  code      String   @unique
+  address   String?
+  phone     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([code])
+  @@index([isActive])
+}
+
+enum SaaSPlan {
+  BASIC
+  PRO
+  ENTERPRISE
+}
+
+model TenantLicense {
+  id                    String    @id @default("system_license")
+  plan                  SaaSPlan  @default(BASIC)
+  proFeaturesEnabled    Boolean   @default(false)
+  activatedBy           String?
+  activatedAt           DateTime?
+  openingTime           String    @default("06:00")
+  closingTime           String    @default("23:00")
+  enforceOperatingHours Boolean   @default(true)
+  allowEarlyShiftClose  Boolean   @default(false)
+  overridePin           String    @default("9999")
+  updatedAt             DateTime  @updatedAt
+}
+
+
+
+

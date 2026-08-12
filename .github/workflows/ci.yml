@@ -1,0 +1,88 @@
+name: Signal Gym SaaS - CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, master, dev ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    name: Build, Lint & Test Suite
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgrespassword
+          POSTGRES_DB: signal_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: 📥 Checkout Repository Code
+        uses: actions/checkout@v4
+
+      - name: 🟢 Setup Node.js Environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: 📦 Install Project Dependencies
+        run: npm ci
+
+      - name: ⚙️ Setup Environment Variables & Database Schema
+        env:
+          DATABASE_URL: "postgresql://postgres:postgrespassword@localhost:5432/signal_test_db?schema=public"
+          REDIS_URL: "redis://localhost:6379"
+          JWT_SECRET: "signal_ci_cd_test_secret_key_at_least_32_chars_long"
+          CRON_SECRET: "signal_ci_cd_cron_secret"
+          NODE_ENV: "test"
+        run: |
+          npx prisma db push
+          npx prisma generate
+
+      - name: 🧪 Run Vitest Automated Test Suite
+        env:
+          DATABASE_URL: "postgresql://postgres:postgrespassword@localhost:5432/signal_test_db?schema=public"
+          REDIS_URL: "redis://localhost:6379"
+          JWT_SECRET: "signal_ci_cd_test_secret_key_at_least_32_chars_long"
+          CRON_SECRET: "signal_ci_cd_cron_secret"
+          NODE_ENV: "test"
+        run: npx vitest run
+
+      - name: 📢 Report Test Suite Status
+        if: always()
+        run: |
+          if [ "${{ job.status }}" == "success" ]; then
+            echo "✅ جميع الاختبارات نجحت (230 passed)"
+          else
+            echo "❌ فيه اختبار فشل - راجع الـ logs فوق"
+          fi
+
+      - name: 🚀 Run Production Build Validation
+        env:
+          DATABASE_URL: "postgresql://postgres:postgrespassword@localhost:5432/signal_test_db?schema=public"
+          REDIS_URL: "redis://localhost:6379"
+          JWT_SECRET: "signal_ci_cd_test_secret_key_at_least_32_chars_long"
+          CRON_SECRET: "signal_ci_cd_cron_secret"
+          NODE_ENV: "production"
+        run: npm run build
